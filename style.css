@@ -279,6 +279,39 @@ h1, h2 {
     filter: var(--ink-filter);
 }
 
+/* Tapping/hovering a sketch shows the finished character drawing */
+.sketch-item {
+    position: relative;
+    cursor: pointer;
+}
+
+.sketch-marquee .marquee-item img.sketch-drawn {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: auto;
+    height: 100%;
+    filter: drop-shadow(0 8px 14px rgba(0, 0, 0, 0.55));
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.85);
+    transition: opacity 0.25s ease, transform 0.25s ease;
+    pointer-events: none;
+    z-index: 2;
+}
+
+.sketch-item.show-drawn img.sketch-drawn {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+}
+
+.sketch-item > img:first-child {
+    transition: opacity 0.25s ease;
+}
+
+.sketch-item.show-drawn > img:first-child {
+    opacity: 0.12;
+}
+
 /* Sections */
 /* Galleries run edge to edge; only titles and the contact card are inset */
 .section {
@@ -480,74 +513,77 @@ h1, h2 {
     padding-top: 0.75rem;
 }
 
-/* Sketch reveal lens (script.js enables it on .art[data-reveal]) */
-@property --reveal-r {
-    syntax: '<length>';
-    inherits: true;
-    initial-value: 0px;
-}
-
+/* Sketch reveal brush (script.js paints the sketch into .reveal-canvas) */
 .reveal-item {
-    --reveal-x: 50%;
-    --reveal-y: 50%;
-    --reveal-r: 0px;
-    --reveal-size: 130px;
-    transition: --reveal-r 0.4s cubic-bezier(0.22, 1, 0.36, 1);
     -webkit-user-select: none;
     user-select: none;
     -webkit-touch-callout: none;
-    /* A finger on these images moves the lens instead of scrolling */
+    /* A finger on these images paints instead of scrolling */
     touch-action: none;
+    cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 24 24'%3E%3Cpath d='M14.5 3.5l6 6-8.2 8.2-6-6z M6.3 11.7l6 6c-.8 2.6-3.2 3.8-6.3 3.8H3l.5-1c1.3-2.6.7-5.4 2.8-8.8z' fill='%23b48fd0' stroke='%23121214' stroke-width='1'/%3E%3C/svg%3E") 3 29, crosshair;
 }
 
-.reveal-item.revealing {
-    --reveal-r: var(--reveal-size);
-    cursor: none;
+.reveal-item:hover img {
+    transform: none;
 }
 
-.reveal-item .reveal-img {
+.reveal-canvas {
     position: absolute;
     inset: 0;
     width: 100%;
     height: 100%;
-    object-fit: cover;
-    pointer-events: none;
-    clip-path: circle(var(--reveal-r) at var(--reveal-x) var(--reveal-y));
-}
-
-.reveal-item .reveal-ring {
-    position: absolute;
-    left: var(--reveal-x);
-    top: var(--reveal-y);
-    width: calc(var(--reveal-r) * 2);
-    height: calc(var(--reveal-r) * 2);
-    transform: translate(-50%, -50%);
-    border-radius: 50%;
-    border: 2px solid rgba(255, 255, 255, 0.85);
-    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.2), 0 0 24px rgba(0, 0, 0, 0.4);
     pointer-events: none;
 }
 
-.reveal-item .reveal-hint {
+.reveal-hint {
     position: absolute;
     left: 50%;
     bottom: 1rem;
     transform: translateX(-50%);
-    padding: 0.45rem 1rem;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.5rem 1.1rem;
     border-radius: 999px;
-    background: rgba(15, 23, 42, 0.7);
+    background: rgba(18, 18, 20, 0.78);
+    border: 1px solid var(--border);
     color: #fff;
-    font-size: 0.8rem;
-    font-weight: 600;
+    font-size: 0.95rem;
     line-height: 1.2;
-    letter-spacing: 0.04em;
+    letter-spacing: 0.03em;
     white-space: nowrap;
     pointer-events: none;
-    transition: opacity 0.3s ease;
+    animation: hint-pulse 2.4s ease-in-out infinite;
+    transition: opacity 0.4s ease;
 }
 
-.reveal-item.revealing .reveal-hint {
+.reveal-hint svg {
+    width: 16px;
+    height: 16px;
+    color: var(--primary-color);
+    animation: hint-brush 1.2s ease-in-out infinite alternate;
+}
+
+.reveal-used .reveal-hint {
     opacity: 0;
+    animation: none;
+}
+
+@keyframes hint-pulse {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(180, 143, 208, 0.45); }
+    50% { box-shadow: 0 0 0 10px rgba(180, 143, 208, 0); }
+}
+
+@keyframes hint-brush {
+    from { transform: rotate(-12deg) translateX(-2px); }
+    to { transform: rotate(12deg) translateX(2px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .reveal-hint,
+    .reveal-hint svg {
+        animation: none;
+    }
 }
 
 /* Lightbox: artwork at full screen width, arrows to browse */

@@ -189,67 +189,274 @@ if (lightbox) {
     }, { passive: true });
 }
 
-// Sketch reveal: on artworks with data-reveal, a lens follows the mouse —
-// or the finger on phones — and shows the sketch underneath. While a finger
-// is on one of these images the page does not scroll (touch-action: none).
+// Sketch reveal with a brush: on artworks with data-reveal, moving the mouse
+// (or dragging a finger) paints the sketch over the illustration. Every dab
+// of paint fades on its own clock, so a stroke disappears progressively in
+// the order it was painted and is fully gone BRUSH_LIFE_MS after each part
+// was laid down. The first time each image scrolls into view, a quick
+// brushstroke across the middle invites people to try it.
+const BRUSH_LIFE_MS = 2000;   // each dab is fully gone this long after painting
+const BRUSH_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 3.5l6 6-8.2 8.2-6-6z M6.3 11.7l6 6c-.8 2.6-3.2 3.8-6.3 3.8H3l.5-1c1.3-2.6.7-5.4 2.8-8.8z" fill="currentColor"/></svg>';
+const isTouchDevice = window.matchMedia('(hover: none)').matches;
+const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// A few pre-rendered brush stamps (soft core + loose bristles), reused for
+// every dab so redrawing hundreds of dabs per frame stays cheap.
+const brushStamps = Array.from({ length: 4 }, () => {
+    const S = 128, r = S / 2;
+    const c = document.createElement('canvas');
+    c.width = c.height = S;
+    const g = c.getContext('2d');
+    const grad = g.createRadialGradient(r, r, 0, r, r, r * 0.8);
+    grad.addColorStop(0, 'rgba(0,0,0,0.9)');
+    grad.addColorStop(0.6, 'rgba(0,0,0,0.6)');
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = grad;
+    g.beginPath();
+    g.arc(r, r, r * 0.8, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = 'rgba(0,0,0,0.35)';
+    for (let i = 0; i < 9; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const d = r * (0.35 + Math.random() * 0.45);
+        g.beginPath();
+        g.arc(r + Math.cos(a) * d, r + Math.sin(a) * d, r * (0.06 + Math.random() * 0.12), 0, Math.PI * 2);
+        g.fill();
+    }
+    return c;
+});
+
+function setupBrushReveal(item, sketch) {
+    const canvas = document.createElement('canvas');
+    canvas.className = 'reveal-canvas';
+    const ctx = canvas.getContext('2d');
+    const mask = document.createElement('canvas');
+    const mctx = mask.getContext('2d');
+
+    const hint = document.createElement('span');
+    hint.className = 'reveal-hint';
+    hint.innerHTML = BRUSH_SVG + `<span>${isTouchDevice ? 'Paint with your finger to see the sketch' : 'Paint with the cursor to see the sketch'}</span>`;
+
+    item.append(canvas, hint);
+    item.classList.add('reveal-item');
+
+    let w = 0, h = 0;
+    let last = null;
+    let dabs = [];          // { x, y, size, born, stamp }
+    let running = false;
+    let userTouched = false;
+
+    const resize = () => {
+        const r = item.getBoundingClientRect();
+        const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+        w = r.width;
+        h = r.height;
+        [canvas, mask].forEach(c => {
+            c.width = Math.max(1, Math.round(w * dpr));
+            c.height = Math.max(1, Math.round(h * dpr));
+        });
+        mctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        dabs = [];
+    };
+    resize();
+    new ResizeObserver(resize).observe(item);
+
+    const brushSize = () => Math.max(26, Math.min(w, h) * (isTouchDevice ? 0.1 : 0.075));
+
+    const render = () => {
+        const now = performance.now();
+        dabs = dabs.filter(d => now - d.born < BRUSH_LIFE_MS);
+
+        mctx.clearRect(0, 0, w, h);
+        for (const d of dabs) {
+            const t = (now - d.born) / BRUSH_LIFE_MS;
+            // Stays strong at first, then fades out smoothly to zero
+            mctx.globalAlpha = 1 - t * t;
+            mctx.drawImage(d.stamp, d.x - d.size, d.y - d.size, d.size * 2, d.size * 2);
+        }
+        mctx.globalAlpha = 1;
+
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.clearRect(0, 0, w, h);
+        if (dabs.length) {
+            ctx.drawImage(sketch, 0, 0, w, h);
+            ctx.globalCompositeOperation = 'destination-in';
+            ctx.drawImage(mask, 0, 0, w, h);
+            ctx.globalCompositeOperation = 'source-over';
+            requestAnimationFrame(render);
+        } else {
+            running = false;
+        }
+    };
+
+    const start = () => {
+        if (running) return;
+        running = true;
+        requestAnimationFrame(render);
+    };
+
+    const addDab = (x, y, size, born) => {
+        dabs.push({ x, y, size, born, stamp: brushStamps[(Math.random() * brushStamps.length) | 0] });
+    };
+
+    const paintTo = (x, y) => {
+        const size = brushSize();
+        const now = performance.now();
+        if (last) {
+            const dx = x - last.x, dy = y - last.y;
+            const dist = Math.hypot(dx, dy);
+            const step = size * 0.3;
+            for (let t = step; t < dist; t += step) addDab(last.x + dx * t / dist, last.y + dy * t / dist, size, now);
+        }
+        addDab(x, y, size, now);
+        last = { x, y };
+        start();
+    };
+
+    const local = (cx, cy) => {
+        const r = item.getBoundingClientRect();
+        return [cx - r.left, cy - r.top];
+    };
+
+    const firstTouch = () => {
+        if (userTouched) return;
+        userTouched = true;
+        item.classList.add('reveal-used');
+    };
+
+    // Mouse: just moving over the image paints
+    item.addEventListener('pointermove', (e) => {
+        if (e.pointerType !== 'mouse') return;
+        firstTouch();
+        paintTo(...local(e.clientX, e.clientY));
+    });
+    item.addEventListener('pointerleave', (e) => {
+        if (e.pointerType === 'mouse') last = null;
+    });
+
+    // Finger: dragging paints and does not scroll the page
+    item.addEventListener('touchstart', (e) => {
+        firstTouch();
+        last = null;
+        const t = e.touches[0];
+        paintTo(...local(t.clientX, t.clientY));
+    }, { passive: true });
+    item.addEventListener('touchmove', (e) => {
+        e.preventDefault();
+        const t = e.touches[0];
+        paintTo(...local(t.clientX, t.clientY));
+    }, { passive: false });
+    item.addEventListener('touchend', () => { last = null; }, { passive: true });
+
+    // Intro: a quick, hand-made-looking zigzag brushstroke running diagonally
+    // from the top left to the bottom right. It has INTRO_ZIGZAGS zigzags
+    // (two swings each); swings are widest in the middle and narrow toward
+    // the ends, and every swing gets a slightly random size and spacing,
+    // plus a small wobble, so it never looks mechanical.
+    const INTRO_ZIGZAGS = 5;
+    let introPath = null;
+
+    const makeIntroPath = () => {
+        const swings = INTRO_ZIGZAGS * 2;
+        const rand = (a, b) => a + Math.random() * (b - a);
+        const pts = [{ p: 0, o: 0 }];
+        for (let i = 1; i < swings; i++) {
+            const p = i / swings + rand(-0.025, 0.025);
+            const envelope = 0.3 + 0.7 * Math.sin(Math.PI * p);   // big in the centre
+            pts.push({ p, o: (i % 2 ? 1 : -1) * envelope * rand(0.7, 1.25) });
+        }
+        pts.push({ p: 1, o: 0 });
+        return { pts, phases: [rand(0, 6.3), rand(0, 6.3), rand(0, 6.3)] };
+    };
+
+    const introPoint = (p) => {
+        const x0 = w * 0.24, y0 = h * 0.24, x1 = w * 0.76, y1 = h * 0.76;
+        const dx = x1 - x0, dy = y1 - y0;
+        const len = Math.hypot(dx, dy);
+        const nx = -dy / len, ny = dx / len;            // perpendicular to the diagonal
+        const { pts, phases } = introPath;
+        let k = 1;
+        while (k < pts.length - 1 && pts[k].p < p) k++;
+        const a = pts[k - 1], b = pts[k];
+        const u = Math.min(1, Math.max(0, (p - a.p) / (b.p - a.p || 1)));
+        // Mostly straight swings with slightly rounded turns, like a real stroke
+        const s = 0.6 * u + 0.4 * (u * u * (3 - 2 * u));
+        const base = Math.min(w, h) * 0.3;
+        const wobble = Math.min(w, h) * 0.012 * (Math.sin(p * 23 + phases[0]) + 0.6 * Math.sin(p * 41 + phases[1]));
+        const off = base * (a.o + (b.o - a.o) * s) + wobble;
+        const along = p + 0.01 * Math.sin(p * 17 + phases[2]);
+        return [x0 + dx * along + nx * off, y0 + dy * along + ny * off];
+    };
+
+    const playIntro = () => {
+        if (userTouched) return;
+        introPath = makeIntroPath();
+        const duration = 1100;
+        const t0 = performance.now();
+        let drawnTo = 0;
+        last = null;
+        const stepIntro = (now) => {
+            if (userTouched) return;
+            const p = Math.min(1, (now - t0) / duration);
+            // Walk the path in small steps so the zigzag corners stay sharp
+            // even if a frame is skipped
+            for (let q = drawnTo; q < p; q += 0.004) paintTo(...introPoint(q));
+            paintTo(...introPoint(p));
+            drawnTo = p;
+            if (p < 1) requestAnimationFrame(stepIntro);
+            else last = null;
+        };
+        requestAnimationFrame(stepIntro);
+    };
+
+    if (!reduceMotion) {
+        const io = new IntersectionObserver((entries) => {
+            if (entries.some(en => en.isIntersecting)) {
+                io.disconnect();
+                setTimeout(playIntro, 300);
+            }
+        }, { threshold: 0.5 });
+        io.observe(item);
+    }
+}
+
 document.querySelectorAll('.art[data-reveal]').forEach(item => {
     const sketch = new Image();
-    sketch.className = 'reveal-img';
-    sketch.alt = '';
     sketch.decoding = 'async';
-    sketch.setAttribute('aria-hidden', 'true');
-
     // Only enable once the sketch exists, so a missing file changes nothing
-    sketch.onload = () => {
-        const ring = document.createElement('span');
-        ring.className = 'reveal-ring';
-        const hint = document.createElement('span');
-        hint.className = 'reveal-hint';
-        hint.textContent = window.matchMedia('(hover: none)').matches
-            ? 'Touch to see the sketch'
-            : 'Hover to see the sketch';
-        item.append(sketch, ring, hint);
-        item.classList.add('reveal-item');
-
-        const moveTo = (x, y) => {
-            const rect = item.getBoundingClientRect();
-            item.style.setProperty('--reveal-x', `${x - rect.left}px`);
-            item.style.setProperty('--reveal-y', `${y - rect.top}px`);
-            // Lens scales with the image; a bit bigger for fingers
-            const factor = window.matchMedia('(hover: none)').matches ? 0.3 : 0.22;
-            item.style.setProperty('--reveal-size', `${Math.round(Math.max(70, Math.min(rect.width, rect.height) * factor))}px`);
-        };
-        const show = () => item.classList.add('revealing');
-        const hide = () => item.classList.remove('revealing');
-
-        // Mouse
-        item.addEventListener('pointerenter', (e) => {
-            if (e.pointerType !== 'mouse') return;
-            moveTo(e.clientX, e.clientY);
-            show();
-        });
-        item.addEventListener('pointermove', (e) => {
-            if (e.pointerType === 'mouse') moveTo(e.clientX, e.clientY);
-        });
-        item.addEventListener('pointerleave', (e) => {
-            if (e.pointerType === 'mouse') hide();
-        });
-
-        // Finger
-        item.addEventListener('touchstart', (e) => {
-            const t = e.touches[0];
-            moveTo(t.clientX, t.clientY);
-            show();
-        }, { passive: true });
-        item.addEventListener('touchmove', (e) => {
-            e.preventDefault();
-            const t = e.touches[0];
-            moveTo(t.clientX, t.clientY);
-        }, { passive: false });
-        item.addEventListener('touchend', hide, { passive: true });
-        item.addEventListener('touchcancel', hide, { passive: true });
-    };
+    sketch.onload = () => setupBrushReveal(item, sketch);
     sketch.src = item.dataset.reveal;
+});
+
+// Character sketches carousel: hovering (mouse) or tapping (finger) a
+// construction sketch shows the finished drawing of that character for
+// 1.2 seconds. Delegated on the container, so it also works on the clones
+// the marquee adds.
+const DRAWN_SHOW_MS = 1200;
+document.querySelectorAll('.sketch-marquee').forEach(marquee => {
+    const reveal = (item) => {
+        if (!item) return;
+        let drawn = item.querySelector('.sketch-drawn');
+        if (!drawn) {
+            drawn = new Image();
+            drawn.className = 'sketch-drawn';
+            drawn.alt = '';
+            drawn.src = item.dataset.drawn;
+            item.appendChild(drawn);
+        }
+        item.classList.add('show-drawn');
+        clearTimeout(item._drawnTimer);
+        item._drawnTimer = setTimeout(() => item.classList.remove('show-drawn'), DRAWN_SHOW_MS);
+    };
+    marquee.addEventListener('pointerover', (e) => {
+        if (e.pointerType !== 'mouse') return;
+        const item = e.target.closest('.sketch-item');
+        if (item && !item.contains(e.relatedTarget)) reveal(item);
+    });
+    marquee.addEventListener('click', (e) => reveal(e.target.closest('.sketch-item')));
+    // Preload the drawings so they appear instantly
+    marquee.querySelectorAll('.sketch-item[data-drawn]').forEach(it => { new Image().src = it.dataset.drawn; });
 });
 
 // Provisional contact email. It never appears as text in the HTML: it is
