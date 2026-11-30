@@ -459,6 +459,145 @@ document.querySelectorAll('.sketch-marquee').forEach(marquee => {
     marquee.querySelectorAll('.sketch-item[data-drawn]').forEach(it => { new Image().src = it.dataset.drawn; });
 });
 
+// Gingerbread house on phones: when it first shows up it looks like a card
+// with the interior and sketch beside it. As it travels to the middle of the
+// screen the house grows to the full screen width, and the interior and
+// sketch grow with it, as if the whole collage were zoomed: the part of them
+// that sat over the house stays on screen as a tab at the right edge, the
+// rest goes off screen. The first tap on a tab slides both out whole, the
+// second opens the tapped one in the lightbox. Large screens keep the static
+// card. Only transforms are animated, so nothing below the house moves.
+const houseMobile = window.matchMedia('(max-width: 768px)');
+
+function setupHouseScroll(house) {
+    const main = house.querySelector('.house-main');
+    const cutouts = [...house.querySelectorAll('.house-cutout')];
+    if (!main) return;
+    let queued = false;
+    let progress = 0;
+    let open = false;
+    const smooth = (t) => t * t * (3 - 2 * t);
+
+    const reset = () => {
+        [main, ...cutouts].forEach(el => { el.style.transform = el.style.borderRadius = el.style.boxShadow = ''; });
+        cutouts.forEach(c => c.classList.remove('is-open', 'is-sliding'));
+        house.classList.remove('is-scrolling');
+        open = false;
+        progress = 0;
+    };
+
+    const update = () => {
+        queued = false;
+        if (!houseMobile.matches) return;
+        const vh = window.innerHeight;
+        const vw = document.documentElement.clientWidth;
+        const r = house.getBoundingClientRect();
+        const center = r.top + r.height / 2;
+        // 0 while the middle of the house is at the bottom of the screen (it
+        // is just appearing), 1 once it reaches the middle of the screen
+        const raw = (vh - center) / (vh / 2);
+        const p = smooth(Math.min(1, Math.max(0, raw)));
+        progress = p;
+
+        // Untransformed geometry of the main image (page x, house-relative y)
+        const left = house.offsetLeft + main.offsetLeft;
+        const width = main.offsetWidth;
+        const mcx = left + width / 2;
+        const mcy = main.offsetTop + main.offsetHeight / 2;
+        const scale = 1 + (vw / width - 1) * p;
+        const dx = (vw / 2 - mcx) * p;
+        main.style.transform = p ? `translateX(${dx}px) scale(${scale})` : '';
+        main.style.borderRadius = `${(10 * (1 - p)) / scale}px`;
+        main.style.boxShadow = p ? `0 10px 30px rgba(0, 0, 0, ${0.35 * (1 - p)})` : '';
+
+        cutouts.forEach(c => {
+            const cw = c.offsetWidth;
+            const ccx = house.offsetLeft + c.offsetLeft + cw / 2;
+            const ccy = c.offsetTop + c.offsetHeight / 2;
+            // Same zoom as the house, around the house's center
+            let tx = dx + (ccx - mcx) * (scale - 1);
+            const ty = (ccy - mcy) * (scale - 1);
+            if (open) {
+                // Slide left until the whole cutout fits inside the screen
+                tx = Math.min(tx, vw * 0.98 - cw * scale / 2 - ccx);
+            }
+            c.style.transform = (tx || ty || p) ? `translate(${tx}px, ${ty}px) scale(${scale})` : '';
+        });
+        house.classList.toggle('is-scrolling', p > 0 && p < 1);
+    };
+
+    const queue = () => {
+        if (queued) return;
+        queued = true;
+        requestAnimationFrame(update);
+    };
+
+    const setOpen = (value) => {
+        if (open === value) return;
+        open = value;
+        cutouts.forEach(c => {
+            c.classList.add('is-sliding');
+            c.classList.toggle('is-open', value);
+            clearTimeout(c._slideTimer);
+            c._slideTimer = setTimeout(() => c.classList.remove('is-sliding'), 520);
+        });
+        update();
+    };
+
+    // First tap on a tab: slide both out (like hovering). Second tap: the
+    // artwork's own click handler opens the lightbox. Capture runs first.
+    house.addEventListener('click', (e) => {
+        if (!houseMobile.matches) return;
+        const c = e.target.closest('.house-cutout');
+        if (c && progress > 0.5 && !open) {
+            e.stopPropagation();
+            setOpen(true);
+        }
+    }, true);
+    // Tapping anywhere else tucks them back in
+    document.addEventListener('click', (e) => {
+        if (open && !cutouts.some(c => c.contains(e.target))) setOpen(false);
+    });
+
+    window.addEventListener('scroll', queue, { passive: true });
+    window.addEventListener('resize', queue);
+    houseMobile.addEventListener('change', () => { reset(); queue(); });
+    update();
+}
+
+// The interior and sketch hop each time the house arrives at the middle of
+// the screen (on every screen size)
+function setupHouseHop(house) {
+    let centered = false;
+    let queued = false;
+    const check = () => {
+        queued = false;
+        const r = house.getBoundingClientRect();
+        const offset = Math.abs(r.top + r.height / 2 - window.innerHeight / 2);
+        const now = offset < window.innerHeight * 0.15;
+        if (now && !centered) {
+            house.classList.remove('is-hopping');
+            void house.offsetWidth;   // restart the animation
+            house.classList.add('is-hopping');
+        }
+        // Leave a margin before it can hop again, so small scrolls don't retrigger
+        if (offset > window.innerHeight * 0.3) centered = false;
+        else if (now) centered = true;
+    };
+    house.addEventListener('animationend', (e) => {
+        if (e.target.closest('.house-sketch')) house.classList.remove('is-hopping');
+    });
+    window.addEventListener('scroll', () => {
+        if (queued) return;
+        queued = true;
+        requestAnimationFrame(check);
+    }, { passive: true });
+}
+
+if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    document.querySelectorAll('.house').forEach(h => { setupHouseScroll(h); setupHouseHop(h); });
+}
+
 // Provisional contact email. It never appears as text in the HTML: it is
 // assembled here only when someone uses it, which keeps simple address
 // scrapers from picking it up.

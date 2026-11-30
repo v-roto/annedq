@@ -264,8 +264,12 @@ h1, h2 {
     mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
 }
 
-.sketch-marquee:hover .marquee-track {
-    animation-play-state: paused;
+/* Pause under the mouse only: on phones a tap leaves :hover stuck, which
+   kept the carousel stopped after the drawing had already disappeared */
+@media (hover: hover) {
+    .sketch-marquee:hover .marquee-track {
+        animation-play-state: paused;
+    }
 }
 
 .sketch-marquee .marquee-item {
@@ -437,7 +441,8 @@ h1, h2 {
 /* Column widths follow each image's aspect ratio so a row shares one height */
 .row-2 { grid-template-columns: 1fr 1fr; }
 .row-3 { grid-template-columns: 1.71fr 1.85fr 1.54fr; }
-.row-ciudad { grid-template-columns: 3.52fr 1.74fr; }
+.row-ciudad { grid-template-columns: 1.785fr 1.779fr 1.77fr; }
+.row-4 { grid-template-columns: 1.823fr 1.797fr 1.772fr 1.744fr; }
 .row-final { grid-template-columns: 1fr 0.786fr; }
 
 /* Main artwork + column of detail zooms */
@@ -491,6 +496,7 @@ h1, h2 {
 .house .house-color {
     top: -9%;
     z-index: 2;
+    filter: none;
     /* The source image's roof is cut at its right edge: fade that edge out */
     -webkit-mask-image: linear-gradient(to left, transparent, #000 9%);
     mask-image: linear-gradient(to left, transparent, #000 9%);
@@ -502,6 +508,91 @@ h1, h2 {
     width: 34%;
     z-index: 1;
     filter: var(--ink-filter) drop-shadow(0 12px 18px rgba(0, 0, 0, 0.4));
+}
+
+/* When the house reaches the middle of the screen the interior and the
+   sketch give a little hop (script.js adds .is-hopping) */
+.house.is-hopping .house-cutout img {
+    animation: house-hop 0.9s ease-out;
+}
+
+.house.is-hopping .house-sketch img {
+    animation-delay: 0.14s;
+}
+
+@keyframes house-hop {
+    0%   { transform: translateY(0); }
+    22%  { transform: translateY(-14%) rotate(-2deg); }
+    42%  { transform: translateY(0) rotate(0); }
+    58%  { transform: translateY(-5%) rotate(1deg); }
+    74%  { transform: translateY(0) rotate(0); }
+    100% { transform: translateY(0); }
+}
+
+/* Phones: while scrolling to it, script.js grows the house to the full
+   screen width and the interior and sketch grow with it, waiting at the
+   right edge as tabs (see setupHouseScroll). The first tap on a tab slides
+   both out whole, the second opens the image. */
+@media (max-width: 768px) {
+    .house {
+        width: 94%;
+        max-width: none;
+        /* Room for the cutouts that stick out above and below the card */
+        --house-mt: clamp(2.5rem, 7vw, 6.5rem);
+        --house-mb: clamp(2.5rem, 7.5vw, 7rem);
+        margin: var(--house-mt) auto var(--house-mb);
+        /* While growing, the cutouts may reach past the space around the
+           house: cut them there instead of covering the artworks around */
+        clip-path: inset(calc(-1 * var(--house-mt)) -100vw calc(-1 * var(--house-mb)) -100vw);
+    }
+
+    .house .house-main {
+        width: 84%;
+        z-index: 0;
+        transform-origin: center center;
+    }
+
+    .house .house-cutout {
+        filter: none;
+        transform-origin: center center;
+    }
+
+    .house .house-color {
+        top: -5%;
+        right: -4%;
+        width: 38%;
+    }
+
+    .house .house-sketch {
+        bottom: -8%;
+        right: 1%;
+        width: 33%;
+        filter: var(--ink-filter);
+    }
+
+    .house.is-scrolling .house-main,
+    .house.is-scrolling .house-cutout {
+        will-change: transform;
+    }
+
+    .house .house-cutout.is-sliding {
+        transition: transform 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    /* Opened tabs go above the house; the sketch always stays under the interior */
+    .house .house-color.is-open {
+        z-index: 4;
+    }
+
+    .house .house-sketch.is-open {
+        z-index: 3;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .house.is-hopping .house-cutout img {
+        animation: none;
+    }
 }
 
 /* Illustrations start right after the house */
